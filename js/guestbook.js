@@ -66,6 +66,17 @@
     box.appendChild(foot);
   }
 
+  function doSend(v) {
+    return fetch(state.base + '/api/guestbook', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ m: v })
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    });
+  }
+
   function send() {
     var ta = document.getElementById('gb-input');
     var btn = document.getElementById('gb-send');
@@ -74,17 +85,25 @@
     if (v.length > MAXLEN) v = v.slice(0, MAXLEN);
     btn.disabled = true;
     btn.textContent = '发送中…';
-    fetch(state.base + '/api/guestbook', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ m: v })
-    })
-      .then(function (r) { return r.json(); })
+
+    doSend(v)
+      .catch(function () {
+        // 端点可能因为隧道换 URL 过期了：重新拉一次再试
+        return loadBase().then(function (nb) {
+          if (nb && nb !== state.base) {
+            state.base = nb;
+            return doSend(v);
+          }
+          throw new Error('retry failed');
+        });
+      })
       .then(function (j) {
         if (j && j.messages) { state.msgs = j.messages; ta.value = ''; render(); }
-        else if (j && j.error) { alert(j.error); }
+        else if (j && j.error) { alert(j.error); throw new Error('rejected'); }
       })
-      .catch(function () { alert('发送失败：留言板服务暂时连不上'); })
+      .catch(function (e) {
+        if (!e || e.message !== 'rejected') alert('发送失败：留言板服务暂时连不上');
+      })
       .then(function () { btn.disabled = false; btn.textContent = '发送'; });
   }
 
@@ -93,7 +112,7 @@
     if (!panel) return;
     state.open = true;
     panel.hidden = false;
-    fetchMsgs();
+    loadBase().then(function (b) { if (b) state.base = b; fetchMsgs(); });
   }
 
   function closePanel() {
