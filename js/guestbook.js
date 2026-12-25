@@ -1,17 +1,13 @@
-/* 文章右下角 · 不记名留言板（只保留最新 10 条）
- * 数据走本机 8787 的 /api/guestbook（经 cloudflared 隧道暴露）
- * 端点地址从 /data/guestbook-endpoint.json 读取
+/* 全站右下角 · 不记名留言板（只保留最新 10 条）
+ * 数据走本机 8787 的 /api/guestbook（经隧道暴露）
+ * 端点地址从 /data/guestbook-endpoint.json 读取（变了会自动刷新重试）
  */
 (function () {
   if (window.__jin888GB) return;
   window.__jin888GB = true;
 
   var MAXLEN = 200;
-  var state = { base: null, open: false, msgs: [] };
-
-  function isArticle() {
-    return !!document.querySelector('#article-container, .post-content');
-  }
+  var state = { base: null, msgs: [] };
 
   function loadBase() {
     return fetch('/data/guestbook-endpoint.json?t=' + Date.now(), { cache: 'no-store' })
@@ -23,12 +19,14 @@
   function fetchMsgs() {
     if (!state.base) return Promise.resolve();
     return fetch(state.base + '/api/guestbook?t=' + Date.now(), { cache: 'no-store' })
-      .then(function (r) { return r.json(); })
+      .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (j) {
-        state.msgs = (j && j.messages) || [];
-        render();
+        if (j && j.messages) {
+          state.msgs = j.messages;
+          render();
+        }
       })
-      .catch(function () { /* 忽略 */ });
+      .catch(function () {});
   }
 
   function fmt(ts) {
@@ -60,10 +58,6 @@
       row.appendChild(meta);
       box.appendChild(row);
     });
-    var foot = document.createElement('div');
-    foot.className = 'gb-foot';
-    foot.textContent = '只保留最新 ' + state.msgs.length + '/10 条';
-    box.appendChild(foot);
   }
 
   function doSend(v) {
@@ -86,17 +80,15 @@
     btn.disabled = true;
     btn.textContent = '发送中…';
 
-    doSend(v)
-      .catch(function () {
-        // 端点可能因为隧道换 URL 过期了：重新拉一次再试
-        return loadBase().then(function (nb) {
-          if (nb && nb !== state.base) {
-            state.base = nb;
-            return doSend(v);
-          }
-          throw new Error('retry failed');
-        });
-      })
+    var p = state.base ? doSend(v) : Promise.reject(new Error('no base'));
+    p.catch(function () {
+      // 端点可能因隧道换 URL 过期了：重新拉一次再试
+      return loadBase().then(function (nb) {
+        if (nb) state.base = nb;
+        if (!nb) throw new Error('no base');
+        return doSend(v);
+      });
+    })
       .then(function (j) {
         if (j && j.messages) { state.msgs = j.messages; ta.value = ''; render(); }
         else if (j && j.error) { alert(j.error); throw new Error('rejected'); }
@@ -107,82 +99,55 @@
       .then(function () { btn.disabled = false; btn.textContent = '发送'; });
   }
 
-  function openPanel() {
-    var panel = document.getElementById('gb-panel');
-    if (!panel) return;
-    state.open = true;
-    panel.hidden = false;
-    loadBase().then(function (b) { if (b) state.base = b; fetchMsgs(); });
-  }
-
-  function closePanel() {
-    var panel = document.getElementById('gb-panel');
-    if (!panel) return;
-    state.open = false;
-    panel.hidden = true;
-  }
-
   function build() {
     var css = document.createElement('style');
     css.textContent = [
-      '#gb-toggle{position:fixed;right:18px;bottom:120px;z-index:98;border:none;border-radius:99px;',
-      'padding:9px 14px;background:#49b1f5;color:#fff;font-size:13px;cursor:pointer;box-shadow:0 4px 14px rgba(0,0,0,.18)}',
-      '#gb-toggle:hover{filter:brightness(1.06)}',
-      '#gb-panel{position:fixed;right:18px;bottom:168px;z-index:98;width:290px;max-width:calc(100vw - 36px);',
-      'background:#fff;border-radius:14px;box-shadow:0 10px 34px rgba(0,0,0,.22);overflow:hidden;font-size:13px}',
-      '#gb-panel header{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;',
-      'background:#49b1f5;color:#fff;font-weight:600}',
-      '#gb-panel header button{background:none;border:none;color:#fff;font-size:16px;cursor:pointer;line-height:1}',
-      '#gb-list{max-height:240px;overflow:auto;padding:8px 12px}',
-      '.gb-item{padding:7px 0;border-bottom:1px dashed #e6e9f4}',
+      '#gb-panel{position:fixed;right:12px;bottom:12px;z-index:999;width:272px;max-width:calc(100vw - 24px);',
+      'background:#fff;border-radius:14px;box-shadow:0 8px 30px rgba(0,0,0,.2);overflow:hidden;font-size:13px;',
+      'border:1px solid #e6e9f4}',
+      '#gb-panel header{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;',
+      'background:#49b1f5;color:#fff;font-weight:600;font-size:13px}',
+      '#gb-panel header span{font-weight:400;opacity:.85;font-size:11px}',
+      '#gb-list{max-height:190px;overflow:auto;padding:6px 12px}',
+      '.gb-item{padding:6px 0;border-bottom:1px dashed #e6e9f4}',
       '.gb-item:last-child{border-bottom:none}',
-      '.gb-text{white-space:pre-wrap;word-break:break-word;color:#1e2233}',
-      '.gb-meta{margin-top:3px;font-size:11px;color:#9aa1bb}',
-      '.gb-empty{padding:16px 0;text-align:center;color:#9aa1bb}',
-      '.gb-foot{padding:4px 0 2px;font-size:11px;color:#b1b7ca;text-align:right}',
-      '#gb-form{display:flex;gap:6px;padding:8px 10px;border-top:1px solid #eef0f8;background:#fafbff}',
-      '#gb-input{flex:1;resize:none;height:38px;border:1px solid #e3e8f7;border-radius:8px;padding:6px 8px;font:inherit}',
-      '#gb-send{border:none;border-radius:8px;background:#49b1f5;color:#fff;padding:0 12px;cursor:pointer}',
-      '#gb-send:disabled{opacity:.6;cursor:default}'
+      '.gb-text{white-space:pre-wrap;word-break:break-word;color:#1e2233;line-height:1.5}',
+      '.gb-meta{margin-top:2px;font-size:11px;color:#9aa1bb}',
+      '.gb-empty{padding:14px 0;text-align:center;color:#9aa1bb}',
+      '#gb-form{display:flex;gap:6px;padding:8px;border-top:1px solid #eef0f8;background:#fafbff}',
+      '#gb-input{flex:1;resize:none;height:36px;border:1px solid #e3e8f7;border-radius:8px;padding:5px 8px;font:inherit;line-height:1.4}',
+      '#gb-send{border:none;border-radius:8px;background:#49b1f5;color:#fff;padding:0 11px;cursor:pointer;font-size:12px}',
+      '#gb-send:disabled{opacity:.6;cursor:default}',
+      /* 把主题右下角那组小按钮往上让位 */
+      '#rightside{bottom:300px !important}',
+      '#gb-clear{display:none}'
     ].join('');
     document.head.appendChild(css);
 
-    var btn = document.createElement('button');
-    btn.id = 'gb-toggle';
-    btn.type = 'button';
-    btn.textContent = '留言板';
-    btn.addEventListener('click', function () {
-      state.open ? closePanel() : openPanel();
-    });
-
     var panel = document.createElement('div');
     panel.id = 'gb-panel';
-    panel.hidden = true;
     panel.innerHTML =
-      '<header><span>不记名留言板</span><button id="gb-close" type="button" title="关闭">×</button></header>' +
+      '<header><b>不记名留言板</b><span>只留最新 10 条</span></header>' +
       '<div id="gb-list"></div>' +
       '<div id="gb-form">' +
-      '<textarea id="gb-input" maxlength="200" placeholder="说点什么（匿名，200 字内）"></textarea>' +
+      '<textarea id="gb-input" maxlength="200" placeholder="匿名说点什么…"></textarea>' +
       '<button id="gb-send" type="button">发送</button>' +
       '</div>';
-
-    document.body.appendChild(btn);
     document.body.appendChild(panel);
 
-    panel.querySelector('#gb-close').addEventListener('click', closePanel);
-    var sendBtn = panel.querySelector('#gb-send');
-    sendBtn.addEventListener('click', send);
+    panel.querySelector('#gb-send').addEventListener('click', send);
     panel.querySelector('#gb-input').addEventListener('keydown', function (e) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') send();
     });
   }
 
   function boot() {
-    if (!isArticle()) return;
+    build();
     loadBase().then(function (base) {
-      if (!base) return;           // 端点未发布就不显示
       state.base = base;
-      build();
+      fetchMsgs();
+      // 定时刷新列表（别人发的也能看到）
+      setInterval(fetchMsgs, 30000);
     });
   }
 
